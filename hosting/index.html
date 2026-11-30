@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SheSafe · Suivi du trajet</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <style>
+    :root { --plum:#4A2B5C; --pink:#E0475F; --teal:#2E9C8A; --amber:#F2A541; --lilac:#F4EEF7; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:#2A1838; background:#fff; }
+    header { padding:16px; background:var(--plum); color:#fff; }
+    header h1 { margin:0; font-size:20px; }
+    header p { margin:4px 0 0; opacity:.85; font-size:14px; }
+    #status { margin:16px; padding:16px; border-radius:16px; color:#fff; background:var(--teal); }
+    #status.late { background:var(--pink); }
+    #status.overdue { background:var(--amber); }
+    #status.done { background:#6b6b75; }
+    #status strong { display:block; font-size:20px; }
+    #map { height:55vh; margin:0 16px; border-radius:16px; }
+    dl { margin:16px; display:grid; grid-template-columns:auto 1fr; gap:8px 16px; }
+    dt { color:#6b6b75; } dd { margin:0; font-weight:600; }
+    .note { margin:16px; padding:12px; background:var(--lilac); border-radius:12px; font-size:14px; }
+    a.call { display:inline-block; margin-top:8px; color:#fff; font-weight:700; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>SheSafe · Suivi du trajet</h1>
+    <p id="who">Chargement…</p>
+  </header>
+  <div id="status"><strong id="statusText">…</strong><span id="statusSub"></span></div>
+  <div id="map"></div>
+  <dl>
+    <dt>Destination</dt><dd id="dest">—</dd>
+    <dt>Arrivée prévue</dt><dd id="eta">—</dd>
+    <dt>Voiture</dt><dd id="plate">—</dd>
+    <dt>Dernière mise à jour</dt><dd id="updated">—</dd>
+  </dl>
+  <p class="note">Cette page se met à jour toute seule. En cas de danger, appelez le 197 (police) ou le 190 (SAMU).
+    SheSafe ne prévient pas la police automatiquement.</p>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <!-- Firebase Hosting fills in the project config automatically. -->
+  <script src="/__/firebase/10.14.1/firebase-app-compat.js"></script>
+  <script src="/__/firebase/10.14.1/firebase-firestore-compat.js"></script>
+  <script src="/__/firebase/init.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const tripId = new URLSearchParams(location.search).get('trip');
+    const fmt = (d) => d ? d.toLocaleTimeString('fr-TN', { hour: '2-digit', minute: '2-digit' }) : '—';
+
+    const map = L.map('map').setView([36.8065, 10.1815], 13);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19, attribution: '&copy; OpenStreetMap',
+    }).addTo(map);
+    let marker = null;
+
+    function setStatus(cls, text, sub) {
+      $('status').className = cls;
+      $('statusText').textContent = text;
+      $('statusSub').textContent = sub || '';
+    }
+
+    if (!tripId) {
+      setStatus('done', 'Lien incomplet', 'Demandez-lui de renvoyer le lien.');
+    } else {
+      firebase.firestore().collection('trips').doc(tripId).onSnapshot((snap) => {
+        if (!snap.exists) { setStatus('done', 'Trajet introuvable', ''); return; }
+        const t = snap.data();
+        const eta = t.expectedArrival ? t.expectedArrival.toDate() : null;
+        const updated = t.updatedAt ? t.updatedAt.toDate() : null;
+        $('who').textContent = `${t.ownerName || 'Votre proche'} partage son trajet avec ${t.contactName || 'vous'}`;
+        $('dest').textContent = t.destination || '—';
+        $('eta').textContent = fmt(eta);
+        $('plate').textContent = t.plate || '—';
+        $('updated').textContent = fmt(updated);
+
+        if (t.status === 'arrived') setStatus('done', 'Bien arrivée ✔', 'Le partage de position est terminé.');
+        else if (t.status === 'cancelled') setStatus('done', 'Trajet annulé', '');
+        else if (t.status === 'late') setStatus('late', "Elle n'a pas confirmé son arrivée", "Appelez-la tout de suite.");
+        else if (eta && Date.now() > eta.getTime()) setStatus('overdue', 'Heure prévue dépassée', 'Elle va bientôt confirmer.');
+        else setStatus('', 'En route', eta ? `Arrivée prévue vers ${fmt(eta)}` : '');
+
+        if (t.lastLocation && (t.status === 'active' || t.status === 'late')) {
+          const pos = [t.lastLocation.latitude, t.lastLocation.longitude];
+          if (!marker) { marker = L.marker(pos).addTo(map); map.setView(pos, 16); }
+          else marker.setLatLng(pos);
+        }
+      }, () => setStatus('done', 'Impossible de charger le trajet', 'Vérifiez votre connexion.'));
+    }
+  </script>
+</body>
+</html>

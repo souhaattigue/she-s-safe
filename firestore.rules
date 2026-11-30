@@ -1,0 +1,63 @@
+rules_version = '2';
+
+// SheSafe security rules.
+// - Each user only sees her own profile, contacts, trips and alerts.
+// - A trip can be read by anyone who has its secret link (random ID),
+//   so the contact can follow it without an account.
+// - Reports are anonymous; anyone signed in can flag one once.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(data) {
+      return signedIn() && data.ownerUid == request.auth.uid;
+    }
+
+    match /users/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+
+      match /contacts/{contactId} {
+        allow read, write: if signedIn() && request.auth.uid == uid;
+      }
+    }
+
+    match /trips/{tripId} {
+      allow get: if true;
+      allow list: if isOwner(resource.data);
+      allow create: if isOwner(request.resource.data);
+      allow update: if isOwner(resource.data) && isOwner(request.resource.data);
+      allow delete: if isOwner(resource.data);
+    }
+
+    match /alerts/{alertId} {
+      allow read, delete: if isOwner(resource.data);
+      allow create: if isOwner(request.resource.data);
+      allow update: if isOwner(resource.data) && isOwner(request.resource.data);
+    }
+
+    match /reports/{reportId} {
+      allow read: if signedIn();
+
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(
+             ['category', 'note', 'lat', 'lng', 'createdAt', 'flags', 'flaggedBy'])
+        && request.resource.data.category in
+             ['harassment', 'dark', 'followed', 'isolated', 'other']
+        && request.resource.data.note is string
+        && request.resource.data.note.size() <= 140
+        && request.resource.data.flags == 0
+        && request.resource.data.flaggedBy.size() == 0;
+
+      allow update: if signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['flags', 'flaggedBy'])
+        && request.resource.data.flags == resource.data.flags + 1
+        && !(request.auth.uid in resource.data.flaggedBy)
+        && request.resource.data.flaggedBy.size() == resource.data.flaggedBy.size() + 1
+        && request.auth.uid in request.resource.data.flaggedBy;
+    }
+  }
+}
